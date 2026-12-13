@@ -355,12 +355,26 @@ impl<'a, P: ParserWithMode<'a>> core::ops::DerefMut for InterruptParent<'a, P> {
 
 impl<'a, P: ParserWithMode<'a>> Property<'a, P> for InterruptParent<'a, P> {
     fn parse(node: FallibleNode<'a, P>, root: FallibleRoot<'a, P>) -> Result<Option<Self>, FdtError> {
-        match node.properties()?.find("interrupt-parent")? {
+        // [Devicetree 2.4.1.2.
+        // `#interrupt-parent`](https://devicetree-specification.readthedocs.io/en/latest/chapter2-devicetree-basics.html#interrupt-parent)
+        // If a node doesn't have an 'interrupt-parent' you go up to the parent until you find one.
+        let mut next = Some(node);
+        let phandle = loop {
+            match next {
+                Some(n) => match n.properties()?.find("interrupt-parent")? {
+                    Some(phandle) => break Some(phandle),
+                    None => next = n.parent(),
+                },
+                None => break root.node.properties()?.find("interrupt-parent")?,
+            }
+        };
+
+        match phandle {
             Some(phandle) => match root.resolve_phandle(PHandle(phandle.as_value()?))? {
                 Some(parent) => Ok(Some(Self(parent.alt()))),
                 None => Err(FdtError::MissingPHandleNode(phandle.as_value()?)),
             },
-            None => Ok(node.parent().map(|n| Self(n.alt()))),
+            None => Ok(None),
         }
     }
 }
